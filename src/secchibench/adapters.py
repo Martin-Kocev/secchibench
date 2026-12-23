@@ -84,14 +84,18 @@ class FormatAdapter(abc.ABC):
         """Release format-specific resources after a state-changing action."""
         return None
 
-    def merge(self, spark: Any, table: str, source_view: str) -> None:
+    def merge(
+        self, spark: Any, table: str, source_view: str, source_query: str | None = None
+    ) -> None:
+        """Merge the view, or the equivalent query when one is given, into ``table``."""
         if not self.supports_mutations:
             raise UnsupportedOperation("Plain Parquet has no native transactional MERGE")
         keys = PRIMARY_KEYS[table]
         condition = " AND ".join(f"target.{key} = source.{key}" for key in keys)
         target = self.sql_target(table)
+        source = f"({source_query})" if source_query else _identifier(source_view)
         spark.sql(
-            f"MERGE INTO {target} target USING {_identifier(source_view)} source "
+            f"MERGE INTO {target} target USING {source} source "
             f"ON {condition} WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *"
         )
 

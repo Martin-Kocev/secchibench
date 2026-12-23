@@ -108,6 +108,18 @@ python scripts/python/build_paper_evidence.py
 This writes `results/_paper/`. It needs all 26 runs and stops at the first
 missing or rejected one.
 
+## Compare Spark 3.5 and 4.1
+
+```text
+python scripts/python/run_version_campaign.py
+```
+
+This prints a newer campaign that runs every experiment on both Spark versions,
+taking turns, with three repeats of the loads and writes. It uses the two
+`.env.measurement*.example` files directly, so remove `.env` first. Add
+`--execute --confirm "DELETE DOCKER VOLUMES"` to run it, and `--resume` to
+continue after an interruption. Its results are not published yet.
+
 ## Which runs count
 
 A run is used as evidence only if:

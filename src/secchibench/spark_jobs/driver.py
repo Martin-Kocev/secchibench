@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import json
 import math
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -14,7 +15,13 @@ from typing import Any
 from secchibench.adapters import UnsupportedOperation
 from secchibench.config import FORMATS
 from secchibench.correctness import Check, refresh_correctness, require_valid
-from secchibench.experiments import parse_file_count_list, parse_fraction_list, query_schedule
+from secchibench.experiments import (
+    concurrency_levels,
+    parse_file_count_list,
+    parse_fraction_list,
+    parse_reader_count_list,
+    query_schedule,
+)
 from secchibench.models import OperationRecord
 from secchibench.results import ResultStore, environment_metadata
 from secchibench.spark_eventlog import SparkEventLogCursor
@@ -106,6 +113,7 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         "--adaptive-query-execution", choices=("true", "false"), default=None
     )
     parser.add_argument("--vectorized-reads", choices=("true", "false"), default=None)
+    parser.add_argument("--ansi-mode", choices=("true", "false"), default=None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -177,6 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
             "selectivity",
             "projection",
             "query-mode",
+            "concurrency",
         ),
         required=True,
     )
@@ -198,6 +207,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     experiment_parser.add_argument("--compact-after-step", type=int)
+    experiment_parser.add_argument(
+        "--readers", type=parse_reader_count_list, default=(0, 1, 2, 4)
+    )
+    experiment_parser.add_argument("--passes", type=_positive_int, default=3)
     experiment_parser.add_argument(
         "--repetition-number",
         type=_positive_int,
@@ -221,12 +234,19 @@ def _store(args: argparse.Namespace) -> ResultStore:
     return store
 
 
-def _spark(args: argparse.Namespace, app_name: str) -> Any:
-    spark = spark_session(app_name)
+def _spark(
+    args: argparse.Namespace, app_name: str, options: dict[str, str] | None = None
+) -> Any:
+    return _apply_session_options(args, spark_session(app_name, options))
+
+
+def _apply_session_options(args: argparse.Namespace, spark: Any) -> Any:
     if args.spark_shuffle_partitions is not None:
         spark.conf.set("spark.sql.shuffle.partitions", str(args.spark_shuffle_partitions))
     if args.adaptive_query_execution is not None:
         spark.conf.set("spark.sql.adaptive.enabled", args.adaptive_query_execution)
+    if getattr(args, "ansi_mode", None) is not None:
+        spark.conf.set("spark.sql.ansi.enabled", args.ansi_mode)
     if args.vectorized_reads is not None:
         spark.conf.set(
             "spark.sql.parquet.enableVectorizedReader",
@@ -571,6 +591,11 @@ def load_action(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _wrap_to_int64(value: Any) -> int | None:
+    """Reduce an exact sum to the signed 64-bit value a wrapping sum would give."""
+    return None if value is None else (int(value) + 2**63) % 2**64 - 2**63
+
+
 def _aggregate_signature(frame: Any, table: str) -> dict[str, Any]:
     from pyspark.sql import functions as functions
 
@@ -579,9 +604,15 @@ def _aggregate_signature(frame: Any, table: str) -> dict[str, Any]:
     aggregate = frame.agg(
         functions.count("*").alias("row_count"),
         functions.countDistinct(*keys).alias("distinct_keys"),
-        functions.sum(functions.xxhash64(*columns)).alias("aggregate_xxhash64"),
+        # Summed as decimals: a sum of 64-bit hashes overflows, which is an error
+        # in ANSI mode, the default from Spark 4.0.
+        functions.sum(functions.xxhash64(*columns).cast("decimal(38,0)")).alias(
+            "aggregate_xxhash64"
+        ),
     ).collect()[0]
-    return aggregate.asDict()
+    signature = aggregate.asDict()
+    signature["aggregate_xxhash64"] = _wrap_to_int64(signature["aggregate_xxhash64"])
+    return signature
 
 
 def validate_action(args: argparse.Namespace) -> int:
@@ -866,6 +897,25 @@ def _mutation_source(frame: Any, table: str, fraction: float) -> Any:
     return selected
 
 
+def _mutation_source_query(
+    target: str, columns: list[str], table: str, fraction: float
+) -> str:
+    """Return the rows of :func:`_mutation_source` as a query on ``target``.
+
+    Spark 4.1 cannot plan a MERGE whose source is a temporary view of the
+    Iceberg table being merged into (SPARK-57539). The query has no view.
+    """
+    threshold = max(1, int(fraction * 1_000_000))
+    selected = ", ".join(
+        f"concat({name}, ' [RF]') AS {name}" if name in ("l_comment", "o_comment") else name
+        for name in columns
+    )
+    keys = ", ".join(PRIMARY_KEYS[table])
+    return (
+        f"SELECT {selected} FROM {target} WHERE pmod(xxhash64({keys}), 1000000) < {threshold}"
+    )
+
+
 def _release_session_resources(format_adapter: Any, spark: Any) -> None:
     release = getattr(format_adapter, "release_session_resources", None)
     if release is not None:
@@ -1126,6 +1176,16 @@ def mutate_action(args: argparse.Namespace, *, spark: Any | None = None) -> int:
                 changed = source.count()
                 source_view = f"mutation_source_{uuid.uuid4().hex}"
                 source.createOrReplaceTempView(source_view)
+                source_query = (
+                    _mutation_source_query(
+                        format_adapter.sql_target(args.table),
+                        frame.columns,
+                        args.table,
+                        args.fraction,
+                    )
+                    if table_format == "iceberg"
+                    else None
+                )
                 keys = PRIMARY_KEYS[args.table]
                 threshold = max(1, int(args.fraction * 1_000_000))
                 predicate = (
@@ -1134,7 +1194,7 @@ def mutate_action(args: argparse.Namespace, *, spark: Any | None = None) -> int:
                 measurement.open_event_window()
                 start = time.perf_counter_ns()
                 if args.operation == "merge":
-                    format_adapter.merge(spark, args.table, source_view)
+                    format_adapter.merge(spark, args.table, source_view, source_query)
                 elif args.operation == "insert":
                     raise UnsupportedOperation(
                         "Use RF1 for referentially valid inserts; selected existing rows would duplicate keys"
@@ -1380,6 +1440,8 @@ def experiment_action(
         raise ValueError("--warmups must be non-negative")
     if args.name in ("selectivity", "projection", "metadata-planning", "query-mode"):
         return analytical_experiment(args)
+    if args.name == "concurrency":
+        return _concurrency_experiment(args)
     fractions = parse_fraction_list(args.fractions)
     factory = _spark if spark_factory is None else spark_factory
     # The host CLI invokes this driver once per format. Reuse is therefore
@@ -1448,6 +1510,341 @@ def experiment_action(
                 )
                 statuses.append(maintenance_action(compact_args, "compact", spark=spark))
         return max(statuses, default=0)
+    finally:
+        spark.stop()
+
+
+# Commits measured when the writer runs without readers.
+_WRITER_ALONE_COMMITS = 3
+_CONCURRENT_ATTRIBUTION = {
+    "limitation": (
+        "Operations overlap, so Spark and container metrics are recorded for the "
+        "whole window in the concurrent-window record, not per operation."
+    )
+}
+
+
+def _reload_lineitem(args: argparse.Namespace, spark: Any, format_adapter: Any) -> None:
+    source_uri = source_dataset_uri(configuration().storage.source_uri, args.scale_factor)
+    frame = read_tbl(spark, "lineitem", source_uri)
+    if format_adapter.supports_mutations:
+        format_adapter.reset(spark, "lineitem")
+        format_adapter.load(spark, "lineitem", frame, overwrite=False)
+    else:
+        # Parquet has no table to drop; its files are simply replaced.
+        format_adapter.load(spark, "lineitem", frame, overwrite=True)
+
+
+def _concurrent_query(
+    args: argparse.Namespace,
+    session: Any,
+    format_adapter: Any,
+    *,
+    experiment: str,
+    query: int,
+    repetition: int,
+    warmup: bool,
+) -> OperationRecord:
+    """Run one query against the newest committed version of lineitem."""
+    record = _base_record(
+        args,
+        "query",
+        format_adapter.name,
+        query_id=f"Q{query}",
+        experiment=experiment,
+        workload_id=f"tpch-q{query:02d}",
+        repetition=repetition,
+        warmup=warmup,
+        cache_state="warm",
+        random_seed=args.seed,
+        read_mode="snapshot",
+    )
+    try:
+        format_adapter.register_view(session, "lineitem")
+        rows, planning_ms, execution_ms, digest, instrumentation, scan_counts = timed_collect(
+            session.sql(load_query(project_root(), query))
+        )
+        record.planning_time_ms = planning_ms
+        record.execution_time_ms = execution_ms
+        record.wall_time_ms = planning_ms + execution_ms
+        record.rows_returned = len(rows)
+        record.result_hash = digest
+        record.result_hash_algorithm = "SHA-256 over sorted canonical JSON rows"
+        record.files_scanned = scan_counts.get("files_scanned")
+        record.partitions_scanned = scan_counts.get("partitions_scanned")
+        record.instrumentation = instrumentation
+        record.finish()
+    except Exception as exc:  # noqa: BLE001 - a failed read is a result here
+        record.finish(status="failed", error=f"{type(exc).__name__}: {exc}")
+    return record
+
+
+def _mark_inconsistent_reads(records: list[OperationRecord]) -> None:
+    """Invalidate reads that differ from the first read of the same query.
+
+    The writer changes only ``l_comment``, which no TPC-H query reads, so every
+    committed version of the table gives the same answer. A different answer
+    means that a reader saw a partial commit.
+    """
+    reference: dict[str | None, str | None] = {}
+    for record in records:
+        if record.operation != "query" or record.status != "success":
+            continue
+        expected = reference.setdefault(record.query_id, record.result_hash)
+        if record.result_hash != expected:
+            record.valid = False
+            record.finish(
+                status="invalid",
+                error=f"Inconsistent read: expected {expected}, got {record.result_hash}",
+            )
+
+
+def _concurrency_level(
+    args: argparse.Namespace,
+    spark: Any,
+    format_adapter: Any,
+    cursor: SparkEventLogCursor,
+    *,
+    readers: int,
+    writer: bool,
+    repetition: int,
+) -> list[OperationRecord]:
+    """Measure one level: ``readers`` parallel readers, optionally with one writer."""
+    experiment = f"concurrency-{readers}r{int(writer)}w"
+    fraction = parse_fraction_list(args.fractions)[-1]
+    reads_per_driver = readers * args.passes
+    first_read = (repetition - 1) * reads_per_driver + 1
+    warmup_labels = [
+        ((repetition - 1) * args.warmups + index + 1, True)
+        for index in range(args.warmups if readers else 0)
+    ]
+
+    def merge_record(operation: str = "merge", number: int | None = None) -> OperationRecord:
+        return _base_record(
+            args,
+            operation,
+            format_adapter.name,
+            table="lineitem",
+            experiment=experiment,
+            workload_id="merge-lineitem",
+            repetition=number,
+            selectivity_requested=fraction,
+            random_seed=args.seed,
+        )
+
+    unsupported = _merge_on_read_support_error(format_adapter, args.table_mode)
+    if unsupported is None and writer and not format_adapter.supports_mutations:
+        unsupported = (
+            "Parquet mutation excluded: no native ACID operation; no rewrite is substituted"
+        )
+    if unsupported is not None:
+        # Recorded per cell so that the cross-format gate sees an explained gap.
+        gaps = [merge_record(number=repetition)] if writer else []
+        read_labels = [(first_read + read, False) for read in range(reads_per_driver)]
+        for label, warmup in warmup_labels + read_labels:
+            for query in args.queries:
+                gaps.append(
+                    _base_record(
+                        args,
+                        "query",
+                        format_adapter.name,
+                        query_id=f"Q{query}",
+                        experiment=experiment,
+                        workload_id=f"tpch-q{query:02d}",
+                        repetition=label,
+                        warmup=warmup,
+                        cache_state="warm",
+                        read_mode="snapshot",
+                    )
+                )
+        for record in gaps:
+            record.finish(status="unsupported", error=unsupported)
+        return gaps
+
+    _reload_lineitem(args, spark, format_adapter)
+    _release_session_resources(format_adapter, spark)
+    register_tpch_views(spark, format_adapter)
+    records = [
+        _concurrent_query(
+            args,
+            spark,
+            format_adapter,
+            experiment=experiment,
+            query=query,
+            repetition=label,
+            warmup=warmup,
+        )
+        for label, warmup in warmup_labels
+        for query in args.queries
+    ]
+
+    source_view = f"concurrent_source_{uuid.uuid4().hex}"
+    rows_changed = row_count = 0
+    if writer:
+        format_adapter.prepare_mutation(spark, "lineitem")
+        frame = format_adapter.read(spark, "lineitem")
+        row_count = frame.count()
+        # Materialized before the window: every commit writes the same rows, and
+        # reading the source never competes with the readers. A checkpoint also
+        # drops the reference to the target table, unlike a cached view, which
+        # Spark 4.1 cannot use as a MERGE source (SPARK-57539).
+        source = _mutation_source(frame, "lineitem", fraction).localCheckpoint()
+        rows_changed = source.count()
+        source.createOrReplaceTempView(source_view)
+    sessions = []
+    for _ in range(readers):
+        session = _apply_session_options(args, spark.newSession())
+        register_tpch_views(session, format_adapter)
+        sessions.append(session)
+
+    reads: list[list[OperationRecord]] = [[] for _ in range(readers)]
+    commits: list[OperationRecord] = []
+    readers_done = threading.Event()
+    start_line = threading.Barrier(readers + int(writer) + 1)
+
+    def read_worker(index: int) -> None:
+        # Separate pools make the fair scheduler share cores between clients.
+        spark.sparkContext.setLocalProperty("spark.scheduler.pool", f"reader-{index}")
+        start_line.wait()
+        for pass_index in range(args.passes):
+            shift = (index + pass_index) % len(args.queries)
+            for query in args.queries[shift:] + args.queries[:shift]:
+                reads[index].append(
+                    _concurrent_query(
+                        args,
+                        sessions[index],
+                        format_adapter,
+                        experiment=experiment,
+                        query=query,
+                        repetition=first_read + index * args.passes + pass_index,
+                        warmup=False,
+                    )
+                )
+
+    def write_worker() -> None:
+        spark.sparkContext.setLocalProperty("spark.scheduler.pool", "writer")
+        start_line.wait()
+        while not readers_done.is_set() if readers else len(commits) < _WRITER_ALONE_COMMITS:
+            record = merge_record(number=len(commits) + 1)
+            start = time.perf_counter_ns()
+            try:
+                format_adapter.merge(spark, "lineitem", source_view)
+            except Exception as exc:  # noqa: BLE001 - a failed commit is a result here
+                record.finish(status="failed", error=f"{type(exc).__name__}: {exc}")
+                commits.append(record)
+                return
+            record.wall_time_ms = (time.perf_counter_ns() - start) / 1_000_000
+            record.rows_changed = rows_changed
+            record.rows_per_second = rows_changed / (record.wall_time_ms / 1000)
+            if readers and readers_done.is_set():
+                # The last commit ran partly without readers; keep it apart.
+                record.operation = "merge-partial-overlap"
+            record.finish()
+            commits.append(record)
+
+    read_threads = [
+        threading.Thread(target=read_worker, args=(index,), daemon=True)
+        for index in range(readers)
+    ]
+    write_thread = threading.Thread(target=write_worker, daemon=True) if writer else None
+    window = _base_record(
+        args,
+        "concurrent-window",
+        format_adapter.name,
+        experiment=experiment,
+        repetition=repetition,
+        random_seed=args.seed,
+        environment=spark_environment(spark),
+    )
+    measurement = OperationMeasurement(spark, cursor)
+    with measurement:
+        for thread in [*read_threads, *([write_thread] if write_thread else [])]:
+            thread.start()
+        measurement.open_event_window()
+        start = time.perf_counter_ns()
+        start_line.wait()
+        for thread in read_threads:
+            thread.join()
+        read_ms = (time.perf_counter_ns() - start) / 1_000_000
+        readers_done.set()
+        if write_thread is not None:
+            write_thread.join()
+        window.wall_time_ms = (
+            read_ms if readers else (time.perf_counter_ns() - start) / 1_000_000
+        )
+        measurement.close_event_window()
+    _release_session_resources(format_adapter, spark)
+
+    measured = [record for worker in reads for record in worker]
+    _mark_inconsistent_reads(records + measured)
+    good_reads = sum(record.status == "success" for record in measured)
+    expected_reads = reads_per_driver * len(args.queries)
+    checks: dict[str, Any] = {
+        "readers": readers,
+        "writers": int(writer),
+        "queries_expected": expected_reads,
+        "queries_succeeded": good_reads,
+        "queries_per_hour": (
+            good_reads / (window.wall_time_ms / 3_600_000) if readers else None
+        ),
+        "commits_succeeded": sum(record.status == "success" for record in commits),
+        "commits_failed": sum(record.status != "success" for record in commits),
+        "passed": good_reads == expected_reads
+        and all(record.status == "success" for record in commits),
+    }
+    if writer:
+        after = format_adapter.read(spark, "lineitem")
+        checks["table"] = _single_table_mutation_checks(
+            operation="merge",
+            table="lineitem",
+            before_count=row_count,
+            after_count=after.count(),
+            expected_changed=rows_changed,
+            distinct_keys=after.select(*PRIMARY_KEYS["lineitem"]).distinct().count(),
+        )
+        checks["passed"] = checks["passed"] and checks["table"]["passed"]
+        _release_session_resources(format_adapter, spark)
+    window.correctness_checks = checks
+    if checks["passed"]:
+        window.finish()
+    else:
+        window.finish(
+            status="invalid", error="A concurrent read, commit, or final table check failed"
+        )
+    measurement.attach(window)
+    for record in [*records, *measured, *commits]:
+        attach_operation_metrics(record, spark_note=_CONCURRENT_ATTRIBUTION)
+    return [*records, *measured, *commits, window]
+
+
+def _concurrency_experiment(args: argparse.Namespace) -> int:
+    options = {"spark.scheduler.mode": "FAIR"}
+    if "iceberg" in args.formats:
+        # A cached table would keep serving the version from before the commits.
+        catalog = configuration().storage.iceberg_catalog
+        options[f"spark.sql.catalog.{catalog}.cache-enabled"] = "false"
+    spark = _spark(args, f"secchibench-{args.name}-{args.run_id}", options)
+    store = _store(args)
+    cursor = new_event_cursor(spark)
+    failures = 0
+    start = getattr(args, "repetition_number", None) or 1
+    try:
+        for repetition in range(start, start + args.repetitions):
+            for table_format in args.formats:
+                format_adapter = _format_adapter(args, table_format)
+                for readers, writer in concurrency_levels(args.readers):
+                    for record in _concurrency_level(
+                        args,
+                        spark,
+                        format_adapter,
+                        cursor,
+                        readers=readers,
+                        writer=writer,
+                        repetition=repetition,
+                    ):
+                        failures += record.status not in ("success", "unsupported")
+                        store.append(record)
+        return 1 if failures else 0
     finally:
         spark.stop()
 

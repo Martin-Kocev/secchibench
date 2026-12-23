@@ -45,7 +45,8 @@ in that file are informative; choose formats with `--format`. Pass
 
 To sweep an option that already exists, add a section to `config/sweeps.toml`.
 `argument` must be one of `target_file_size_mb`, `compression`, `table_mode`,
-`spark_shuffle_partitions`, `adaptive_query_execution` or `vectorized_reads`.
+`spark_shuffle_partitions`, `adaptive_query_execution`, `vectorized_reads` or
+`ansi_mode`.
 
 For a new Spark setting, follow `spark_shuffle_partitions` through the code and
 add yours in the same places:
@@ -108,7 +109,9 @@ secchibench experiment --name recent-orders --scale-factor 0.01 --run-id my-expe
 ```
 
 Experiments that write should follow the `merge-size` branch in
-`experiment_action`, which resets the table before each level. To add a query to
+`experiment_action`, which resets the table before each level. The `concurrency`
+experiment runs reader threads and one writer thread in a single Spark driver;
+see `_concurrency_level` for how a level is set up and checked. To add a query to
 the normal query runs, note that query numbers are limited to 1 to 22; editing a
 file in `queries/tpch/` changes that query.
 

@@ -504,5 +504,19 @@ class MeasurementWindowTests(unittest.TestCase):
             self.assertIn("never opened", measurement.spark_note["limitation"])
 
 
+class EventLogSettingsTests(unittest.TestCase):
+    def test_spark_writes_one_plain_file_per_application(self) -> None:
+        # Spark 4 turned rolling and compressed logs on by default; the reader
+        # finds neither, and every Spark metric would silently stay null.
+        path = Path(__file__).resolve().parents[1] / "conf" / "spark-defaults.conf"
+        settings = dict(
+            line.split(None, 1)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        )
+        self.assertEqual(settings["spark.eventLog.rolling.enabled"].strip(), "false")
+        self.assertEqual(settings["spark.eventLog.compress"].strip(), "false")
+
+
 if __name__ == "__main__":
     unittest.main()

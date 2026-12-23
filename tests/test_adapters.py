@@ -12,6 +12,7 @@ from secchibench.adapters import (
     UnsupportedOperation,
     adapter_for,
 )
+from secchibench.spark_jobs.driver import _mutation_source_query
 
 
 def context(mode: str = "copy-on-write") -> AdapterContext:
@@ -343,6 +344,20 @@ class AdapterTests(unittest.TestCase):
         adapter = ParquetAdapter(context())
         with self.assertRaisesRegex(UnsupportedOperation, "no native transactional MERGE"):
             adapter.merge(None, "lineitem", "source")
+
+    def test_merge_reads_the_source_query_instead_of_the_view(self) -> None:
+        statements: list[str] = []
+        spark = type("Spark", (), {"sql": lambda _self, text: statements.append(text)})()
+        adapter = IcebergAdapter(context())
+        adapter.merge(spark, "orders", "source")
+        query = _mutation_source_query("t", ["o_orderkey", "o_comment"], "orders", 0.01)
+        adapter.merge(spark, "orders", "source", query)
+        self.assertIn(" USING source source ON ", statements[0])
+        self.assertIn(
+            " USING (SELECT o_orderkey, concat(o_comment, ' [RF]') AS o_comment FROM t "
+            "WHERE pmod(xxhash64(o_orderkey), 1000000) < 10000) source ON ",
+            statements[1],
+        )
 
     def test_merge_on_read_capabilities_are_explicit(self) -> None:
         self.assertTrue(IcebergAdapter(context("merge-on-read")).supports_merge_on_read)

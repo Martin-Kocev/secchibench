@@ -25,9 +25,10 @@ from secchibench.config import (
 from secchibench.experiments import (
     COLD_QUERY_SUBSET,
     EXPERIMENTS,
-    READ_ONLY_EXPERIMENTS,
+    ROTATED_EXPERIMENTS,
     dedicated_cold_schedule,
     parse_file_count_list,
+    parse_reader_count_list,
     rotated_order,
 )
 from secchibench.lifecycle import (
@@ -127,6 +128,11 @@ def _add_benchmark_options(
         action=argparse.BooleanOptionalAction,
         default=None,
     )
+    parser.add_argument(
+        "--ansi-mode",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+    )
     parser.add_argument("--seed", type=int, default=None)
     _add_run_identity(parser)
 
@@ -198,6 +204,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     experiment.add_argument("--compact-after-step", type=int)
+    experiment.add_argument(
+        "--readers",
+        type=parse_reader_count_list,
+        default=(0, 1, 2, 4),
+        help="concurrency only: numbers of parallel readers; 0 is a writer on its own",
+    )
+    experiment.add_argument(
+        "--passes",
+        type=_positive_int,
+        default=3,
+        help="concurrency only: times each reader runs the selected queries",
+    )
 
     sweep = subparsers.add_parser("sweep", help="Run a one-knob-at-a-time sensitivity sweep")
     _add_benchmark_options(sweep, include_queries=True)
@@ -296,6 +314,7 @@ def _resolved(args: argparse.Namespace, config: AppConfig) -> dict[str, Any]:
         "spark_shuffle_partitions": getattr(args, "spark_shuffle_partitions", None),
         "adaptive_query_execution": getattr(args, "adaptive_query_execution", None),
         "vectorized_reads": getattr(args, "vectorized_reads", None),
+        "ansi_mode": getattr(args, "ansi_mode", None),
     }
 
 
@@ -327,6 +346,8 @@ def _driver_common(args: argparse.Namespace, resolved: dict[str, Any]) -> list[s
                 str(resolved["adaptive_query_execution"]).lower(),
             )
         )
+    if resolved.get("ansi_mode") is not None:
+        arguments.extend(("--ansi-mode", str(resolved["ansi_mode"]).lower()))
     if resolved["vectorized_reads"] is not None:
         arguments.extend(
             ("--vectorized-reads", str(resolved["vectorized_reads"]).lower())
@@ -880,6 +901,7 @@ def _run_sweep(args: argparse.Namespace, config: AppConfig, resolved: dict[str, 
         "spark_shuffle_partitions",
         "adaptive_query_execution",
         "vectorized_reads",
+        "ansi_mode",
     }
     if argument_name not in supported_arguments:
         raise ConfigError(
@@ -891,7 +913,7 @@ def _run_sweep(args: argparse.Namespace, config: AppConfig, resolved: dict[str, 
         variant = dict(resolved)
         if argument_name in ("target_file_size_mb", "spark_shuffle_partitions"):
             variant[argument_name] = int(value)
-        elif argument_name in ("adaptive_query_execution", "vectorized_reads"):
+        elif argument_name in ("adaptive_query_execution", "vectorized_reads", "ansi_mode"):
             variant[argument_name] = str(value).lower() == "true"
         else:
             variant[argument_name] = str(value).lower()
@@ -1040,6 +1062,9 @@ def execute(args: argparse.Namespace, config: AppConfig) -> int:
             ]
             if args.compact_after_step is not None:
                 value.extend(("--compact-after-step", str(args.compact_after_step)))
+            if args.name == "concurrency":
+                value.extend(("--readers", ",".join(str(count) for count in args.readers)))
+                value.extend(("--passes", str(args.passes)))
             if variant.get("repetition_number") is not None:
                 value.extend(("--repetition-number", str(variant["repetition_number"])))
             return value
@@ -1047,7 +1072,7 @@ def execute(args: argparse.Namespace, config: AppConfig) -> int:
         # The other families change the tables, so their steps must stay in order.
         invoke = (
             _invoke_rotated_repetitions
-            if args.name in READ_ONLY_EXPERIMENTS
+            if args.name in ROTATED_EXPERIMENTS
             else _invoke_each_format
         )
         status = invoke(config, resolved, experiment_arguments)

@@ -27,3 +27,9 @@ formats = ["parquet", "iceberg", "delta", "hudi"]
 argument = "vectorized_reads"
 values = [true, false]
 formats = ["parquet", "iceberg", "delta", "hudi"]
+
+# ANSI mode is on by default from Spark 4.0 and off in Spark 3.5.
+[ansi_mode]
+argument = "ansi_mode"
+values = [true, false]
+formats = ["parquet", "iceberg", "delta", "hudi"]

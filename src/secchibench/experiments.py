@@ -16,11 +16,16 @@ EXPERIMENTS = (
     "selectivity",
     "projection",
     "query-mode",
+    "concurrency",
 )
 
 # Families that never modify a table. Their repetitions can run in separate
 # drivers with a rotated format order.
 READ_ONLY_EXPERIMENTS: frozenset[str] = frozenset({"selectivity", "projection", "query-mode"})
+
+# Concurrency reloads its table before every level, so its repetitions are
+# independent of each other and can be rotated in the same way.
+ROTATED_EXPERIMENTS: frozenset[str] = READ_ONLY_EXPERIMENTS | {"concurrency"}
 
 # A cold observation is deliberately limited to queries whose one-action
 # driver cost is justified by the cache comparison.  Every requested
@@ -176,6 +181,25 @@ def parse_fraction_list(value: str) -> tuple[float, ...]:
     if not fractions or any(item <= 0 or item > 1 for item in fractions):
         raise ValueError("Fractions must be in the interval (0, 1]")
     return fractions
+
+
+def parse_reader_count_list(value: str | Sequence[int]) -> tuple[int, ...]:
+    """Parse concurrent reader counts; zero means a writer on its own."""
+    try:
+        items = value.split(",") if isinstance(value, str) else value
+        readers = tuple(int(item) for item in items if str(item).strip())
+    except ValueError as exc:
+        raise ValueError(f"Invalid reader count list: {value}") from exc
+    if not readers or any(item < 0 for item in readers) or len(set(readers)) != len(readers):
+        raise ValueError("Reader counts must be distinct non-negative integers")
+    return readers
+
+
+def concurrency_levels(readers: Sequence[int]) -> tuple[tuple[int, bool], ...]:
+    """Pair every reader count with and without a concurrent writer."""
+    return tuple(
+        (count, writer) for count in readers for writer in (False, True) if count or writer
+    )
 
 
 def parse_file_count_list(value: str | Sequence[int]) -> tuple[int, ...]:

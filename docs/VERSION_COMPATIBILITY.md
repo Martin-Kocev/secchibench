@@ -1,32 +1,36 @@
 # Versions and compatibility
 
-All formats share one Spark, Scala, Java and Hadoop version.
+Two sets of versions are available. Within a set, all formats share one Spark,
+Scala, Java and Hadoop version.
 
-| Component | Version | Note |
-|---|---|---|
-| Apache Spark | 3.5.8 | Follows from Delta Lake 3.3 |
-| Scala / Java | 2.12 / 17 | |
-| Delta Lake | 3.3.2 | |
-| Apache Iceberg | 1.11.0 | Spark 3.5 runtime, REST catalog |
-| Apache Hudi | 1.2.0 | Spark 3.5 bundle |
-| Hadoop AWS (S3A) | 3.3.4 | Matches Hadoop in the Spark distribution |
-| AWS SDK v1 bundle | 1.12.262 | Required by Hadoop AWS 3.3.4 |
-| MinIO | RELEASE.2024-06-13T22-53-53Z | |
-| TPC-H dbgen | `electrum/tpch-dbgen` at `32f1c1b` | |
+| Component | `.env.example` | `.env.spark41.example` | Note |
+|---|---|---|---|
+| Apache Spark | 3.5.8 | 4.1.4 | |
+| Scala / Java | 2.12 / 17 | 2.13 / 17 | |
+| Delta Lake | 3.3.2 | 4.5.0 | No release supports both Spark versions |
+| Apache Iceberg | 1.11.0 | 1.11.0 | REST catalog |
+| Apache Hudi | 1.2.0 | 1.2.0 | |
+| Hadoop AWS (S3A) | 3.3.4 | 3.4.2 | Matches Hadoop in the Spark distribution |
+| AWS SDK for S3A | v1, 1.12.262 | v2, 2.29.52 | |
+| AWS SDK for Iceberg | v2, 2.44.4 | v2, 2.29.52 | 4.1: shared with S3A |
+| MinIO | RELEASE.2024-06-13T22-53-53Z | same | |
+| TPC-H dbgen | `electrum/tpch-dbgen` at `32f1c1b` | same | |
 
-Spark 3.5 is not the newest option. It follows from choosing Delta Lake 3.3,
-which is built for Spark 3.5. As of December 2026, Spark 4.1 is the newest line
-for which all three table formats publish builds. SecchiBench has not been tested
-with it.
+As of December 2026, Spark 4.1 is the newest line for which all three table
+formats publish builds. On 4.1, Iceberg does not use its own AWS bundle: that
+bundle and S3A need different versions of the same SDK, and only one version can
+be on the classpath. The 4.1 image also adds `parquet-variant` 1.16.0, which Hudi's
+bundle needs for merges and Spark does not ship. Compare Delta results between the two sets as a change of
+Spark and Delta together.
 
 ## Changing a version
 
 1. Change the version in your `.env` and in the matching defaults in
    `docker-compose.yml`, `docker/spark/Dockerfile` and
    `conf/component-versions.json`.
-2. For a new Spark minor version, also change the names in the Dockerfile that
-   contain `3.5` (Iceberg and Hudi), the base image, the Scala and Hadoop
-   versions, and the `py4j` file name in `docker-compose.yml`.
+2. For a new Spark minor version, add a case to the download step in the
+   Dockerfile, and set the base image and the Scala, Hadoop, AWS SDK and `py4j`
+   versions in `.env`.
 3. Rebuild and run the smoke test:
 
    ```text
@@ -47,6 +51,9 @@ Do not combine results from different versions in one table.
 - **Iceberg uses a REST catalog and its own S3 client** (`S3FileIO`), because its
   file-system catalog depends on atomic renames that object stores do not offer.
   The other formats use Hadoop S3A.
+- **Iceberg merges read their source from a query, not a view.** Spark 4.1 cannot
+  plan a MERGE whose source is a temporary view of the target Iceberg table
+  (SPARK-57539). Both Spark versions use the query.
 - **Delta target file size is not set.** Delta 3.3.2 outside Databricks rejects
   the `delta.targetFileSize` table property.
 

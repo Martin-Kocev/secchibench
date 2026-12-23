@@ -225,6 +225,17 @@ class CliTests(unittest.TestCase):
             self.assertEqual(_run_query(args, object(), resolved), 0)
         reset.assert_not_called()
 
+    def test_ansi_mode_reaches_the_driver(self) -> None:
+        from secchibench.cli import _driver_common, _resolved
+        from secchibench.config import load_config
+
+        config = load_config(Path("config/default.toml"))
+        args = build_parser().parse_args(["query", "--no-ansi-mode", "--scale-factor", "1"])
+        arguments = _driver_common(args, _resolved(args, config))
+        self.assertEqual(arguments[arguments.index("--ansi-mode") + 1], "false")
+        args = build_parser().parse_args(["query", "--scale-factor", "1"])
+        self.assertNotIn("--ansi-mode", _driver_common(args, _resolved(args, config)))
+
     def test_warm_repetitions_rotate_the_format_order(self) -> None:
         from secchibench.cli import _run_query
 

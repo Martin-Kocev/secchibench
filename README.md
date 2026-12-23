@@ -1,17 +1,18 @@
 # SecchiBench
 
 SecchiBench compares four ways of storing the same tables in a self-hosted
-lakehouse: Apache Iceberg 1.11, Delta Lake 3.3, Apache Hudi 1.2 and plain
-Parquet. It runs them on one engine (Apache Spark 3.5.8) and one object store
-(MinIO), with TPC-H data, through Docker Compose.
+lakehouse: Apache Iceberg, Delta Lake, Apache Hudi and plain Parquet. It runs
+them on one engine (Apache Spark, 3.5 or 4.1) and one object store (MinIO), with
+TPC-H data, through Docker Compose.
 
 It is named after the Secchi disk, a disk lowered into a lake to measure how
 clear the water is.
 
 It measures bulk loads, the 22 TPC-H queries, `MERGE` and the TPC-H refresh
 functions, repeated refreshes, planning time against file count, selectivity,
-projection, merge-on-read reads, compaction and expiry, storage size, and the
-effect of single configuration settings. Every query result is hashed and
+projection, merge-on-read reads, compaction and expiry, storage size, parallel
+readers with and without a writer, and the effect of single configuration
+settings. Every query result is hashed and
 compared across formats, and a measurement whose results disagree is marked
 invalid.
 
@@ -110,6 +111,16 @@ Use a new `--run-id` for each measurement. Each run is stored in
 | `invocations.jsonl` | Every command that wrote to this run |
 | `raw/operations.jsonl` | One record per operation, append-only |
 | `derived/` | Summaries, rebuilt by `secchibench analyze` |
+
+Measure parallel readers, alone and next to a writer that keeps merging rows into
+the same table:
+
+```text
+secchibench experiment --name concurrency --scale-factor 1 --queries 1,6,18 --readers 0,1,2,4 --fractions 0.001 --run-id my-concurrency
+```
+
+To use Spark 4.1, copy `.env.spark41.example` instead of `.env.example`. The two
+versions use separate Docker volumes.
 
 The default configuration is `config/default.toml`, for development. For numbers
 you intend to report, use `--config config/measurement.toml` and follow

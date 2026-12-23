@@ -14,6 +14,19 @@
     "hudi": "1.2.0",
     "parquet": "Spark 3.5.8 bundled parquet-mr"
   },
+  "spark_4_1_variant": {
+    "spark": "4.1.4",
+    "scala": "2.13.17",
+    "scala_binary": "2.13",
+    "java_major": "17",
+    "hadoop_aws": "3.4.2",
+    "aws_sdk_v2_bundle": "2.29.52",
+    "iceberg": "1.11.0",
+    "delta_lake": "4.5.0",
+    "parquet_variant": "1.16.0",
+    "hudi": "1.2.0",
+    "spark_base_image": "apache/spark:4.1.4-scala2.13-java17-python3-ubuntu@sha256:c67c7b23fc68fad1d7fd175fa22680722635feccea68dec97afb9f3ff9deeda5"
+  },
   "services": {
     "spark_base_image": "apache/spark:3.5.8-scala2.12-java17-python3-ubuntu@sha256:dbe5f3b3926b01fa0b818ae8463c2994bfd2945d8db96d2337e23dc62d6fa73d",
     "minio_source": "https://github.com/minio/minio/tree/RELEASE.2024-06-13T22-53-53Z",

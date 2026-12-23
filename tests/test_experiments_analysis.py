@@ -750,6 +750,8 @@ class ExperimentAnalysisTests(unittest.TestCase):
         from secchibench.spark_jobs import driver
 
         class FakeFrame:
+            columns = ["l_orderkey", "l_comment"]
+
             def count(self) -> int:
                 return 100
 
@@ -769,13 +771,16 @@ class ExperimentAnalysisTests(unittest.TestCase):
         class FakeAdapter:
             supports_mutations = True
 
+            def sql_target(self, table: str) -> str:
+                return table
+
             def prepare_mutation(self, spark: object, table: str) -> None:
                 pass
 
             def read(self, spark: object, table: str) -> FakeFrame:
                 return FakeFrame()
 
-            def merge(self, spark: object, table: str, source_view: str) -> None:
+            def merge(self, spark: object, table: str, *source: str | None) -> None:
                 pass
 
         class FakeMeasurement:
@@ -938,6 +943,70 @@ class ExperimentAnalysisTests(unittest.TestCase):
         self.assertEqual(measured, [(1, False), (2, False), (3, False)])
         self.assertEqual(len(set(labels)), 9)
         self.assertEqual(len(set(orders)), 3)
+
+    def test_concurrency_levels_pair_readers_with_and_without_a_writer(self) -> None:
+        from secchibench.experiments import concurrency_levels, parse_reader_count_list
+
+        self.assertEqual(
+            concurrency_levels(parse_reader_count_list("0,1,4")),
+            ((0, True), (1, False), (1, True), (4, False), (4, True)),
+        )
+        for value in ("", "-1", "1,1", "x"):
+            with self.assertRaises(ValueError):
+                parse_reader_count_list(value)
+
+    def test_signature_sum_wraps_like_a_64_bit_integer(self) -> None:
+        from secchibench.spark_jobs.driver import _wrap_to_int64
+
+        self.assertEqual(_wrap_to_int64(-5), -5)
+        self.assertEqual(_wrap_to_int64(2**63 - 1), 2**63 - 1)
+        self.assertEqual(_wrap_to_int64(2**63), -(2**63))
+        self.assertEqual(_wrap_to_int64(-(2**63) - 1), 2**63 - 1)
+        self.assertIsNone(_wrap_to_int64(None))
+
+    def test_concurrency_gap_covers_every_cell_of_the_gate(self) -> None:
+        from secchibench.spark_jobs.driver import _concurrency_level, build_parser
+
+        args = build_parser().parse_args(
+            ["experiment", "--run-id", "r", "--formats", "parquet", "--name", "concurrency"]
+            + ["--scale-factor", "1"]
+            + ["--queries", "1,6", "--passes", "2", "--warmups", "1"]
+        )
+        parquet = SimpleNamespace(name="parquet", supports_mutations=False)
+        records = _concurrency_level(
+            args, None, parquet, None, readers=2, writer=True, repetition=2
+        )
+        self.assertEqual({record.status for record in records}, {"unsupported"})
+        reads = [record for record in records if record.operation == "query"]
+        cells = {(record.query_id, record.repetition, record.warmup) for record in reads}
+        expected = {(query, 2, True) for query in ("Q1", "Q6")}
+        expected |= {(query, read, False) for query in ("Q1", "Q6") for read in (5, 6, 7, 8)}
+        self.assertEqual(cells, expected)
+        self.assertEqual(len(reads), len(cells))
+
+    def test_concurrent_read_of_a_partial_commit_is_invalid(self) -> None:
+        from secchibench.models import OperationRecord
+        from secchibench.spark_jobs.driver import _mark_inconsistent_reads
+
+        records = []
+        for query, digest in (("Q1", "a"), ("Q6", "b"), ("Q1", "a"), ("Q1", "torn")):
+            record = OperationRecord.create(
+                run_id="r",
+                operation="query",
+                profile="development",
+                publication_eligible=False,
+                scale_factor=1.0,
+                query_id=query,
+                result_hash=digest,
+            )
+            record.finish()
+            records.append(record)
+        _mark_inconsistent_reads(records)
+        self.assertEqual(
+            [record.status for record in records],
+            ["success", "success", "success", "invalid"],
+        )
+        self.assertFalse(records[3].valid)
 
     def test_repetition_number_requires_a_single_repetition(self) -> None:
         from secchibench.spark_jobs.driver import _repetition_labels

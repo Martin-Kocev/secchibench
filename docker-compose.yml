@@ -248,7 +248,7 @@ services:
     environment:
       <<: *spark-environment
       SECCHIBENCH_PROJECT_ROOT: /workspace
-      PYTHONPATH: /workspace/src:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      PYTHONPATH: /workspace/src:/opt/spark/python:/opt/spark/python/lib/py4j-${PY4J_VERSION:-0.10.9.7}-src.zip
     depends_on:
       minio-init:
         condition: service_completed_successfully

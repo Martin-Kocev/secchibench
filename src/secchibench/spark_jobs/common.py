@@ -30,16 +30,15 @@ def configuration() -> AppConfig:
     return load_config(root=project_root())
 
 
-def spark_session(app_name: str) -> Any:
+def spark_session(app_name: str, options: Mapping[str, str] | None = None) -> Any:
     try:
         from pyspark.sql import SparkSession
     except ImportError as exc:
         raise RuntimeError("pyspark is unavailable in the benchmark driver image") from exc
-    return (
-        SparkSession.builder.appName(app_name)
-        .config("spark.sql.session.timeZone", "UTC")
-        .getOrCreate()
-    )
+    builder = SparkSession.builder.appName(app_name).config("spark.sql.session.timeZone", "UTC")
+    for name, value in (options or {}).items():
+        builder = builder.config(name, value)
+    return builder.getOrCreate()
 
 
 def adapter(

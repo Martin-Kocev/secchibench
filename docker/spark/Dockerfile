@@ -57,12 +57,26 @@ RUN set -eux; \
       test -s "/opt/spark/jars/${artifact}-${version}.jar"; \
     }; \
     download_jar "org/apache/hadoop" "hadoop-aws" "${HADOOP_AWS_VERSION}"; \
-    download_jar "com/amazonaws" "aws-java-sdk-bundle" "${AWS_SDK_BUNDLE_VERSION}"; \
-    download_jar "org/apache/iceberg" "iceberg-spark-runtime-3.5_${SCALA_BINARY_VERSION}" "${ICEBERG_VERSION}"; \
-    download_jar "org/apache/iceberg" "iceberg-aws-bundle" "${ICEBERG_VERSION}"; \
-    download_jar "io/delta" "delta-spark_${SCALA_BINARY_VERSION}" "${DELTA_VERSION}"; \
+    spark_line="$(echo "${SPARK_VERSION}" | cut -d. -f1,2)"; \
+    case "${spark_line}" in \
+      3.5) \
+        download_jar "com/amazonaws" "aws-java-sdk-bundle" "${AWS_SDK_BUNDLE_VERSION}"; \
+        download_jar "org/apache/iceberg" "iceberg-aws-bundle" "${ICEBERG_VERSION}"; \
+        download_jar "io/delta" "delta-spark_${SCALA_BINARY_VERSION}" "${DELTA_VERSION}" ;; \
+      4.1) \
+        : "Hudi's Spark 4.1 bundle needs this Parquet module, which Spark omits"; \
+        parquet_version="$(basename /opt/spark/jars/parquet-column-*.jar .jar)"; \
+        download_jar "org/apache/parquet" "parquet-variant" "${parquet_version#parquet-column-}"; \
+        : "S3A and Iceberg share one AWS SDK v2; a second copy would conflict"; \
+        download_jar "software/amazon/awssdk" "bundle" "${AWS_SDK_BUNDLE_VERSION}"; \
+        for artifact in "delta-spark_${spark_line}_${SCALA_BINARY_VERSION}" delta-kernel-api delta-kernel-defaults delta-kernel-unitycatalog; do \
+          download_jar "io/delta" "${artifact}" "${DELTA_VERSION}"; \
+        done ;; \
+      *) echo "Unsupported Spark line: ${spark_line}" >&2; exit 1 ;; \
+    esac; \
+    download_jar "org/apache/iceberg" "iceberg-spark-runtime-${spark_line}_${SCALA_BINARY_VERSION}" "${ICEBERG_VERSION}"; \
     download_jar "io/delta" "delta-storage" "${DELTA_VERSION}"; \
-    download_jar "org/apache/hudi" "hudi-spark3.5-bundle_${SCALA_BINARY_VERSION}" "${HUDI_VERSION}"
+    download_jar "org/apache/hudi" "hudi-spark${spark_line}-bundle_${SCALA_BINARY_VERSION}" "${HUDI_VERSION}"
 
 COPY --from=dbgen-builder /src/tpch-dbgen /opt/tpch-dbgen
 COPY conf/spark-defaults.conf /opt/spark/conf/spark-defaults.conf

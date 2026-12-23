@@ -13,6 +13,8 @@ dist/
 .env.*
 !.env.example
 !.env.measurement.example
+!.env.spark41.example
+!.env.measurement.spark41.example
 data/
 warehouse/
 results/
