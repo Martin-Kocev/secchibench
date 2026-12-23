@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secchibench"
+version = "0.1.0"
+description = "Reproducible Spark/MinIO benchmark for Parquet, Iceberg, Delta Lake, and Hudi"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Martin Kocev" },
+    { name = "Dimitar Kitanovski" },
+    { name = "Roberto Corizzo" },
+    { name = "Eftim Zdravevski" },
+]
+dependencies = ["tomli==2.2.1; python_version < '3.11'"]
+
+[project.optional-dependencies]
+analysis = ["matplotlib>=3.8"]
+dev = ["pytest>=8", "mypy>=1.10", "ruff>=0.5"]
+
+[project.scripts]
+secchibench = "secchibench.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["integration: requires the Docker benchmark stack"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+packages = ["secchibench"]

@@ -1,0 +1,343 @@
+name: ${COMPOSE_PROJECT_NAME:-secchibench}
+
+x-json-logging: &json-logging
+  driver: json-file
+  options:
+    max-size: ${CONTAINER_LOG_MAX_SIZE:-50m}
+    max-file: "${CONTAINER_LOG_MAX_FILES:-5}"
+
+x-spark-build: &spark-build
+  context: .
+  dockerfile: docker/spark/Dockerfile
+  args:
+    SPARK_BASE_IMAGE: ${SPARK_BASE_IMAGE:-apache/spark:3.5.8-scala2.12-java17-python3-ubuntu@sha256:dbe5f3b3926b01fa0b818ae8463c2994bfd2945d8db96d2337e23dc62d6fa73d}
+    SPARK_VERSION: ${SPARK_VERSION:-3.5.8}
+    SCALA_VERSION: ${SCALA_VERSION:-2.12.18}
+    SCALA_BINARY_VERSION: ${SCALA_BINARY_VERSION:-2.12}
+    JAVA_MAJOR_VERSION: ${JAVA_MAJOR_VERSION:-17}
+    HADOOP_AWS_VERSION: ${HADOOP_AWS_VERSION:-3.3.4}
+    AWS_SDK_BUNDLE_VERSION: ${AWS_SDK_BUNDLE_VERSION:-1.12.262}
+    ICEBERG_VERSION: ${ICEBERG_VERSION:-1.11.0}
+    DELTA_VERSION: ${DELTA_VERSION:-3.3.2}
+    HUDI_VERSION: ${HUDI_VERSION:-1.2.0}
+    TPCH_DBGEN_REF: ${TPCH_DBGEN_REF:-32f1c1b92d1664dba542e927d23d86ffa57aa253}
+
+x-spark-environment: &spark-environment
+  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-benchmark}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-benchmark-local-secret-change-me}
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-1}
+  MINIO_ENDPOINT: http://minio:9000
+  ICEBERG_REST_URI: http://iceberg-rest:8181
+  MINIO_WAREHOUSE_BUCKET: ${MINIO_WAREHOUSE_BUCKET:-warehouse}
+  MINIO_SOURCE_BUCKET: ${MINIO_SOURCE_BUCKET:-source-data}
+  MINIO_RESULTS_BUCKET: ${MINIO_RESULTS_BUCKET:-benchmark-results}
+  PARQUET_WAREHOUSE: s3a://${MINIO_WAREHOUSE_BUCKET:-warehouse}/parquet
+  ICEBERG_WAREHOUSE: s3://${MINIO_WAREHOUSE_BUCKET:-warehouse}/iceberg
+  DELTA_WAREHOUSE: s3a://${MINIO_WAREHOUSE_BUCKET:-warehouse}/delta
+  HUDI_WAREHOUSE: s3a://${MINIO_WAREHOUSE_BUCKET:-warehouse}/hudi
+  SPARK_MASTER_URL: spark://spark-master:7077
+  SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-1g}
+  SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY:-1g}
+  SPARK_EXECUTOR_CORES: ${SPARK_EXECUTOR_CORES:-1}
+  SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-8}
+  MINIO_VERSION: RELEASE.2024-06-13T22-53-53Z
+  ICEBERG_REST_VERSION: fixture-db8de90b5b7693d4ac334c336f91d9bbe320d7b19f4f514d26de84cdfbcbfe8d
+  TPCH_DBGEN_VERSION: ${TPCH_DBGEN_REF:-32f1c1b92d1664dba542e927d23d86ffa57aa253}
+  DBGEN_BIN: /opt/tpch-dbgen/dbgen
+  TPCH_SCALE_FACTOR: ${TPCH_SCALE_FACTOR:-1}
+  TPCH_CANONICAL_SEED: ${TPCH_CANONICAL_SEED:-1}
+
+x-spark-service: &spark-service
+  image: ${COMPOSE_PROJECT_NAME:-secchibench}-spark:${SPARK_VERSION:-3.5.8}
+  build: *spark-build
+  restart: unless-stopped
+  environment: *spark-environment
+  networks:
+    - benchmark
+  logging: *json-logging
+
+services:
+  minio:
+    image: ${COMPOSE_PROJECT_NAME:-secchibench}-minio:RELEASE.2024-06-13T22-53-53Z
+    build:
+      context: docker/minio
+    command:
+      - server
+      - /data
+      - --console-address
+      - :9001
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-benchmark}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-benchmark-local-secret-change-me}
+      MINIO_PROMETHEUS_AUTH_TYPE: public
+      MINIO_BROWSER_REDIRECT_URL: http://localhost:${MINIO_CONSOLE_PORT:-9001}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MINIO_API_PORT:-9000}:9000"
+      - "${BIND_ADDRESS:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - benchmark
+    logging: *json-logging
+
+  minio-init:
+    image: ${COMPOSE_PROJECT_NAME:-secchibench}-minio:RELEASE.2024-06-13T22-53-53Z
+    build:
+      context: docker/minio
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_started
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-benchmark}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-benchmark-local-secret-change-me}
+      MINIO_WAREHOUSE_BUCKET: ${MINIO_WAREHOUSE_BUCKET:-warehouse}
+      MINIO_SOURCE_BUCKET: ${MINIO_SOURCE_BUCKET:-source-data}
+      MINIO_RESULTS_BUCKET: ${MINIO_RESULTS_BUCKET:-benchmark-results}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        attempt=0
+        until mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" >/dev/null 2>&1; do
+          attempt=$$((attempt + 1))
+          if [ "$${attempt}" -ge 60 ]; then
+            echo "MinIO did not become ready within 120 seconds" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+        mc mb --ignore-existing "local/$${MINIO_WAREHOUSE_BUCKET}"
+        mc mb --ignore-existing "local/$${MINIO_SOURCE_BUCKET}"
+        mc mb --ignore-existing "local/$${MINIO_RESULTS_BUCKET}"
+        mc anonymous set none "local/$${MINIO_WAREHOUSE_BUCKET}"
+        mc anonymous set none "local/$${MINIO_SOURCE_BUCKET}"
+        mc anonymous set none "local/$${MINIO_RESULTS_BUCKET}"
+        mc ls "local/$${MINIO_WAREHOUSE_BUCKET}"
+    networks:
+      - benchmark
+    logging: *json-logging
+
+  iceberg-rest:
+    image: ${ICEBERG_REST_IMAGE:-apache/iceberg-rest-fixture:latest@sha256:db8de90b5b7693d4ac334c336f91d9bbe320d7b19f4f514d26de84cdfbcbfe8d}
+    # The fixture writes its SQLite catalog into a root-owned named volume.
+    # It is isolated on the internal benchmark network and is not a production service.
+    user: "0:0"
+    restart: unless-stopped
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-benchmark}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-benchmark-local-secret-change-me}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      CATALOG_WAREHOUSE: s3://${MINIO_WAREHOUSE_BUCKET:-warehouse}/iceberg
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+      CATALOG_URI: jdbc:sqlite:/tmp/iceberg-rest/catalog.db
+      CATALOG_JDBC_USER: benchmark
+      CATALOG_JDBC_PASSWORD: benchmark
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${ICEBERG_REST_PORT:-8181}:8181"
+    volumes:
+      - iceberg-catalog:/tmp/iceberg-rest
+    networks:
+      - benchmark
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --show-error --output /dev/null
+          "http://localhost:8181/v1/config?warehouse=s3%3A%2F%2F${MINIO_WAREHOUSE_BUCKET:-warehouse}%2Ficeberg"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    logging: *json-logging
+
+  spark-master:
+    <<: *spark-service
+    hostname: spark-master
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+      - --port
+      - "7077"
+      - --webui-port
+      - "8080"
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      iceberg-rest:
+        condition: service_healthy
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${SPARK_MASTER_UI_PORT:-8080}:8080"
+    volumes:
+      - spark-event-logs:/opt/spark/events
+      - spark-master-work:/opt/spark/work
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8080/json/"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  spark-worker:
+    <<: *spark-service
+    hostname: spark-worker
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - spark://spark-master:7077
+      - --cores
+      - "${SPARK_WORKER_CORES:-2}"
+      - --memory
+      - "${SPARK_WORKER_MEMORY:-2g}"
+      - --webui-port
+      - "8081"
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${SPARK_WORKER_UI_PORT:-8081}:8081"
+    volumes:
+      - ./data:/workspace/data:ro
+      - spark-event-logs:/opt/spark/events
+      - spark-worker-work:/opt/spark/work
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8081/json/"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  spark-history:
+    <<: *spark-service
+    hostname: spark-history
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.history.HistoryServer
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${SPARK_HISTORY_UI_PORT:-18080}:18080"
+    volumes:
+      - spark-event-logs:/opt/spark/events
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:18080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  benchmark-driver:
+    <<: *spark-service
+    profiles: ["driver"]
+    hostname: benchmark-driver
+    restart: "no"
+    working_dir: /workspace
+    entrypoint: ["/opt/benchmark/bin/driver-entrypoint.sh"]
+    command: ["python", "-m", "secchibench", "--help"]
+    environment:
+      <<: *spark-environment
+      SECCHIBENCH_PROJECT_ROOT: /workspace
+      PYTHONPATH: /workspace/src:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      iceberg-rest:
+        condition: service_healthy
+      spark-master:
+        condition: service_healthy
+      spark-worker:
+        condition: service_healthy
+    volumes:
+      - .:/workspace:ro
+      - ./data:/workspace/data
+      - ./results:/workspace/results
+      - ./logs:/workspace/logs
+      - spark-event-logs:/opt/spark/events
+      - benchmark-work:/opt/spark/work
+    healthcheck:
+      test: ["CMD", "python3", "/opt/benchmark/bin/wait-for-services.py", "--check-once"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 20s
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v2.53.1}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    restart: unless-stopped
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      spark-master:
+        condition: service_healthy
+      spark-worker:
+        condition: service_healthy
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./conf/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - benchmark
+    healthcheck:
+      test: ["CMD", "/bin/promtool", "check", "ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    logging: *json-logging
+
+  cadvisor:
+    image: ${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.49.1}
+    profiles: ["container-metrics"]
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${CADVISOR_PORT:-8082}:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    networks:
+      - benchmark
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    logging: *json-logging
+
+volumes:
+  minio-data:
+  iceberg-catalog:
+  spark-event-logs:
+  spark-master-work:
+  spark-worker-work:
+  benchmark-work:
+  prometheus-data:
+
+networks:
+  benchmark:
+    name: ${COMPOSE_PROJECT_NAME:-secchibench}-network
+    driver: bridge
+    internal: true

@@ -1,0 +1,29 @@
+[target_file_size]
+argument = "target_file_size_mb"
+values = [32, 64, 128, 256, 512]
+formats = ["parquet", "iceberg", "delta", "hudi"]
+
+[compression]
+argument = "compression"
+values = ["snappy", "zstd", "gzip"]
+formats = ["parquet", "iceberg", "delta", "hudi"]
+
+[table_mode]
+argument = "table_mode"
+values = ["copy-on-write", "merge-on-read"]
+formats = ["iceberg", "hudi"]
+
+[shuffle_partitions]
+argument = "spark_shuffle_partitions"
+values = [16, 32, 64, 128, 256]
+formats = ["parquet", "iceberg", "delta", "hudi"]
+
+[adaptive_query_execution]
+argument = "adaptive_query_execution"
+values = [true, false]
+formats = ["parquet", "iceberg", "delta", "hudi"]
+
+[vectorized_reads]
+argument = "vectorized_reads"
+values = [true, false]
+formats = ["parquet", "iceberg", "delta", "hudi"]

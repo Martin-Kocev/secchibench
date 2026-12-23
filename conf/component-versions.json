@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "execution_baseline": {
+    "spark": "3.5.8",
+    "scala": "2.12.18",
+    "scala_binary": "2.12",
+    "java_major": "17",
+    "hadoop_aws": "3.3.4",
+    "aws_sdk_v1_bundle": "1.12.262"
+  },
+  "table_formats": {
+    "iceberg": "1.11.0",
+    "delta_lake": "3.3.2",
+    "hudi": "1.2.0",
+    "parquet": "Spark 3.5.8 bundled parquet-mr"
+  },
+  "services": {
+    "spark_base_image": "apache/spark:3.5.8-scala2.12-java17-python3-ubuntu@sha256:dbe5f3b3926b01fa0b818ae8463c2994bfd2945d8db96d2337e23dc62d6fa73d",
+    "minio_source": "https://github.com/minio/minio/tree/RELEASE.2024-06-13T22-53-53Z",
+    "minio_client_source": "https://github.com/minio/mc/tree/RELEASE.2024-06-12T14-34-03Z",
+    "iceberg_rest_image": "apache/iceberg-rest-fixture:latest@sha256:db8de90b5b7693d4ac334c336f91d9bbe320d7b19f4f514d26de84cdfbcbfe8d",
+    "prometheus_image": "prom/prometheus:v2.53.1",
+    "cadvisor_image": "gcr.io/cadvisor/cadvisor:v0.49.1"
+  },
+  "data_generator": {
+    "repository": "https://github.com/electrum/tpch-dbgen.git",
+    "commit": "32f1c1b92d1664dba542e927d23d86ffa57aa253"
+  },
+  "warehouse_prefixes": {
+    "parquet": "s3a://warehouse/parquet",
+    "iceberg": "s3://warehouse/iceberg",
+    "delta": "s3a://warehouse/delta",
+    "hudi": "s3a://warehouse/hudi"
+  }
+}

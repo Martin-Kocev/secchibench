@@ -1,0 +1,54 @@
+{
+  "spark-worker": {
+    "spec": {"cpu": {"limit": 2}, "memory": {"limit": 2147483648}},
+    "stats": [
+      {
+        "timestamp": "2026-09-03T10:00:00Z",
+        "cpu": {"usage": {"total": 0, "per_cpu_usage": [0, 0], "user": 0, "system": 0}},
+        "memory": {"usage": 500000000, "working_set": 480000000, "failcnt": 0},
+        "network": {"interfaces": [{"name": "eth0", "rx_bytes": 1000, "tx_bytes": 2000}]},
+        "blkio": {"io_service_bytes_recursive": [{"major": 8, "minor": 0, "op": "Read", "value": 4096}, {"major": 8, "minor": 0, "op": "Write", "value": 100}]}
+      },
+      {
+        "timestamp": "2026-09-03T10:00:01Z",
+        "cpu": {"usage": {"total": 1000000000, "per_cpu_usage": [600000000, 400000000], "user": 800000000, "system": 200000000}},
+        "memory": {"usage": 600000000, "working_set": 580000000, "failcnt": 0},
+        "network": {"interfaces": [{"name": "eth0", "rx_bytes": 1500, "tx_bytes": 2600}]},
+        "blkio": {"io_service_bytes_recursive": [{"major": 8, "minor": 0, "op": "Read", "value": 8192}, {"major": 8, "minor": 0, "op": "Write", "value": 100}]}
+      },
+      {
+        "timestamp": "2026-09-03T10:00:02Z",
+        "cpu": {"usage": {"total": 3000000000, "per_cpu_usage": [1600000000, 1400000000], "user": 2400000000, "system": 600000000}},
+        "memory": {"usage": 550000000, "working_set": 530000000, "failcnt": 0},
+        "network": {"interfaces": [{"name": "eth0", "rx_bytes": 3000, "tx_bytes": 2600}]},
+        "blkio": {"io_service_bytes_recursive": [{"major": 8, "minor": 0, "op": "Read", "value": 12288}, {"major": 8, "minor": 0, "op": "Write", "value": 500}]}
+      }
+    ]
+  },
+  "minio": {
+    "spec": {"cpu": {"limit": 2}, "memory": {"limit": 2147483648}},
+    "stats": [
+      {
+        "timestamp": "2026-09-03T10:00:00Z",
+        "cpu": {"usage": {"total": 0, "per_cpu_usage": [0, 0], "user": 0, "system": 0}},
+        "memory": {"usage": 200000000, "working_set": 190000000, "failcnt": 0},
+        "network": {"interfaces": [{"name": "eth0", "rx_bytes": 0, "tx_bytes": 0}]},
+        "blkio": {"io_service_bytes_recursive": [{"major": 8, "minor": 0, "op": "Read", "value": 0}, {"major": 8, "minor": 0, "op": "Write", "value": 0}]}
+      },
+      {
+        "timestamp": "2026-09-03T10:00:01Z",
+        "cpu": {"usage": {"total": 500000000, "per_cpu_usage": [300000000, 200000000], "user": 400000000, "system": 100000000}},
+        "memory": {"usage": 200000000, "working_set": 190000000, "failcnt": 0},
+        "network": {"interfaces": [{"name": "eth0", "rx_bytes": 0, "tx_bytes": 0}]},
+        "blkio": {"io_service_bytes_recursive": [{"major": 8, "minor": 0, "op": "Read", "value": 0}, {"major": 8, "minor": 0, "op": "Write", "value": 1000}]}
+      },
+      {
+        "timestamp": "2026-09-03T10:00:02Z",
+        "cpu": {"usage": {"total": 1000000000, "per_cpu_usage": [600000000, 400000000], "user": 800000000, "system": 200000000}},
+        "memory": {"usage": 200000000, "working_set": 190000000, "failcnt": 0},
+        "network": {"interfaces": [{"name": "eth0", "rx_bytes": 100, "tx_bytes": 0}]},
+        "blkio": {"io_service_bytes_recursive": [{"major": 8, "minor": 0, "op": "Read", "value": 0}, {"major": 8, "minor": 0, "op": "Write", "value": 1000}]}
+      }
+    ]
+  }
+}

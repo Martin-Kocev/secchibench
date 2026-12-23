@@ -1,0 +1,47 @@
+# Measurement profile for a prepared, otherwise idle machine.
+#
+# Use with every command whose results you intend to report:
+#   secchibench --config config/measurement.toml <command> ...
+#
+# Prepare the host first: see docs/REPRODUCING.md. Runs collected on an
+# unprepared host (no .wslconfig, on battery, other workloads present) must not
+# be admitted as evidence even though this profile marks them eligible — the
+# profile records intent, the checks in that document decide admission.
+#
+# Scale factor is supplied per invocation with --scale-factor.
+
+[project]
+profile = "measurement"
+results_dir = "results"
+data_dir = "data"
+compose_file = "docker-compose.yml"
+driver_service = "benchmark-driver"
+publication_profile = true
+
+[benchmark]
+formats = ["parquet", "iceberg", "delta", "hudi"]
+queries = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+repetitions = 5
+warmups = 1
+# Both cache states are measured. The warm phase uses
+# the requested matrix; the cold phase uses Q1/Q6/Q18, with one host-side minio
+# + spark-worker reset and one fresh, one-action driver per cell (see
+# src/secchibench/lifecycle.py). The host page cache stays uncleared, so every
+# cold record carries cache_procedure_verified = False — see
+# docs/METRICS.md for what "cold" does and does not mean.
+cache_state = "both"
+seed = 42
+compression = "snappy"
+partitioning = "none"
+target_file_size_mb = 128
+table_mode = "copy-on-write"
+variability_cv_threshold = 0.20
+
+[storage]
+source_uri = "file:///workspace/data/canonical"
+parquet_uri = "s3a://warehouse/parquet"
+iceberg_uri = "s3a://warehouse/iceberg"
+delta_uri = "s3a://warehouse/delta"
+hudi_uri = "s3a://warehouse/hudi"
+iceberg_catalog = "lakehouse"
+database = "tpch"

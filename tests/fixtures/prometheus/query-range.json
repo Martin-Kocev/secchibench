@@ -1,0 +1,16 @@
+{
+  "status": "success",
+  "data": {
+    "resultType": "matrix",
+    "result": [
+      {
+        "metric": {"__name__": "container_cpu_usage_seconds_total", "container": "spark-worker"},
+        "values": [[1756893600, "10.0"], [1756893601, "11.0"], [1756893602, "13.0"]]
+      },
+      {
+        "metric": {"__name__": "container_memory_working_set_bytes", "container": "spark-worker"},
+        "values": [[1756893600, "500000000"], [1756893601, "600000000"], [1756893602, "550000000"]]
+      }
+    ]
+  }
+}

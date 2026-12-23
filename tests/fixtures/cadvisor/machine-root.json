@@ -1,0 +1,27 @@
+{
+  "name": "/",
+  "spec": {"cpu": {"limit": 16}, "memory": {"limit": 16324419584}},
+  "stats": [
+    {
+      "timestamp": "2026-09-03T18:05:17.489439087Z",
+      "cpu": {"usage": {"total": 0, "user": 0, "system": 0}},
+      "memory": {"usage": 1100000000, "working_set": 1000000000, "failcnt": 0},
+      "network": {"name": "", "rx_bytes": 10, "tx_bytes": 5, "interfaces": [{"name": "eth0", "rx_bytes": 10, "tx_bytes": 5}, {"name": "br-x", "rx_bytes": 10, "tx_bytes": 5}]},
+      "diskio": {"io_service_bytes": [{"device": "/dev/sdf", "major": 8, "minor": 80, "stats": {"Read": 100, "Write": 0}}]}
+    },
+    {
+      "timestamp": "2026-09-03T18:05:18.489439087Z",
+      "cpu": {"usage": {"total": 2000000000, "user": 1000000000, "system": 1000000000}},
+      "memory": {"usage": 1300000000, "working_set": 1200000000, "failcnt": 0},
+      "network": {"name": "", "rx_bytes": 30, "tx_bytes": 5, "interfaces": [{"name": "eth0", "rx_bytes": 30, "tx_bytes": 5}, {"name": "br-x", "rx_bytes": 30, "tx_bytes": 5}]},
+      "diskio": {"io_service_bytes": [{"device": "/dev/sdf", "major": 8, "minor": 80, "stats": {"Read": 300, "Write": 50}}]}
+    },
+    {
+      "timestamp": "2026-09-03T18:05:19.489439087Z",
+      "cpu": {"usage": {"total": 6000000000, "user": 3000000000, "system": 3000000000}},
+      "memory": {"usage": 1200000000, "working_set": 1100000000, "failcnt": 0},
+      "network": {"name": "", "rx_bytes": 60, "tx_bytes": 20, "interfaces": [{"name": "eth0", "rx_bytes": 60, "tx_bytes": 20}, {"name": "br-x", "rx_bytes": 60, "tx_bytes": 20}]},
+      "diskio": {"io_service_bytes": [{"device": "/dev/sdf", "major": 8, "minor": 80, "stats": {"Read": 600, "Write": 50}}]}
+    }
+  ]
+}

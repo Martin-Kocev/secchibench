@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SecchiBench operation record",
+  "type": "object",
+  "required": [
+    "schema_version", "run_id", "timestamp_utc", "operation_id", "operation",
+    "profile", "publication_eligible", "scale_factor", "status", "valid"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "timestamp_utc": {"type": "string", "format": "date-time"},
+    "operation_id": {"type": "string", "minLength": 1},
+    "operation": {"type": "string", "minLength": 1},
+    "profile": {"enum": ["development", "measurement", "server"]},
+    "publication_eligible": {"type": "boolean"},
+    "scale_factor": {"type": "number", "exclusiveMinimum": 0},
+    "format": {"enum": ["parquet", "iceberg", "delta", "hudi", null]},
+    "baseline_state": {"type": ["string", "null"]},
+    "status": {"enum": ["success", "failed", "unsupported", "invalid"]},
+    "valid": {"type": "boolean"},
+    "wall_time_ms": {"type": ["number", "null"], "minimum": 0},
+    "planning_time_ms": {"type": ["number", "null"], "minimum": 0},
+    "execution_time_ms": {"type": ["number", "null"], "minimum": 0},
+    "requested_file_count": {"type": ["integer", "null"], "minimum": 1},
+    "achieved_file_count": {"type": ["integer", "null"], "minimum": 1},
+    "error": {"type": ["string", "null"]}
+  },
+  "additionalProperties": true
+}
